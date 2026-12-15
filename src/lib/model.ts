@@ -170,14 +170,19 @@ export const schemas = {
           message: "Each variant needs a unique combination of options",
         });
     }),
-  pages: z.object({
-    ...base,
-    path: z.string().startsWith("/").max(200),
-    heroBanner: z
-      .object({ desktopImage: imageSchema, mobileImage: imageSchema })
-      .optional(),
-    blocks: z.array(blockSchema).max(60),
-  }),
+  pages: z
+    .object({
+      ...base,
+      path: z.string().startsWith("/").max(200),
+      heroBanner: z
+        .object({ desktopImage: imageSchema, mobileImage: imageSchema })
+        .optional(),
+      blocks: z.array(blockSchema).max(150),
+    })
+    .refine((page) => page.path === "/" || page.blocks.length <= 60, {
+      path: ["blocks"],
+      message: "Individual pages can have up to 60 blocks",
+    }),
   brands: z.object({
     ...base,
     description: text,

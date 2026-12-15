@@ -24,12 +24,18 @@ export function ImageSelector({
   value,
   media,
   onChange,
+  deferOptions = false,
+  previewOrigin,
 }: {
   value: ImagePlacement;
   media: Media[];
   onChange: (image: ImagePlacement) => void;
+  deferOptions?: boolean;
+  previewOrigin?: string;
 }) {
   const [query, setQuery] = useState("");
+  const [open, setOpen] = useState(false);
+  const preview = value.url.startsWith("/") && previewOrigin ? new URL(value.url, previewOrigin).href : value.url;
   const disclosure = useRef<HTMLDetailsElement>(null);
   const searchId = useId();
   const selected = media.find((item) => item.url === value.url);
@@ -40,10 +46,10 @@ export function ImageSelector({
   return (
     <div className="image-selector">
       <span>Choose from media library</span>
-      <details ref={disclosure} className="image-picker">
+      <details ref={disclosure} className="image-picker" onToggle={(event) => setOpen(event.currentTarget.open)}>
         <summary>
           {value.url && (
-            <img src={value.url} alt="" className="image-picker-thumb" />
+            <img src={preview} alt="" className="image-picker-thumb" />
           )}
           <span className="image-picker-name">
             {value.url ? selectedName : "Select uploaded image"}
@@ -62,7 +68,7 @@ export function ImageSelector({
             placeholder="Search filenames…"
           />
           <div className="image-picker-list" aria-label="Uploaded images">
-            {matches.map((item) => (
+            {(!deferOptions || open) && matches.map((item) => (
               <button
                 type="button"
                 className="image-picker-option"
@@ -109,7 +115,7 @@ export function ImageSelector({
         <figure className="selected-image">
           <img
             className="image-preview"
-            src={value.url}
+            src={preview}
             alt={value.decorative ? "" : value.alt}
           />
           <figcaption>{selectedName}</figcaption>

@@ -2,10 +2,15 @@ import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
 import { kinds, emptyRecord, type Kind } from "@/lib/model";
 import { Editor } from "@/components/editor";
+import { HomepageEditor } from "@/components/homepage-editor";
+import { homepageDraftEdits, loadHomepage } from "@/lib/homepage-content";
+import { homepageGroups } from "@/lib/homepage-fields";
 export default async function Edit({
   params,
+  searchParams,
 }: {
   params: Promise<{ kind: string; id: string }>;
+  searchParams: Promise<{ published?: string }>;
 }) {
   const { kind, id } = await params;
   if (!kinds.includes(kind as Kind)) notFound();
@@ -17,6 +22,28 @@ export default async function Edit({
           include: { revisions: { orderBy: { version: "desc" }, take: 15 } },
         });
   if (id !== "new" && (!record || record.kind !== kind)) notFound();
+  if (record?.kind === "pages" && record.slug === "home") {
+    const [{ home, records }, media, query] = await Promise.all([
+      loadHomepage(),
+      db.media.findMany({ orderBy: { createdAt: "desc" }, take: 300 }),
+      searchParams,
+    ]);
+    return (
+      <HomepageEditor
+        id={home.id}
+        initialVersion={home.version}
+        groups={homepageGroups(home, records)}
+        versions={Object.fromEntries([home, ...records].map(({ id, version }) => [id, version]))}
+        initialEdits={homepageDraftEdits(home.draft)}
+        media={media}
+        revisions={record.revisions.map(({ version, action, createdAt }) => ({
+          version, action, createdAt: createdAt.toISOString(),
+        }))}
+        publishStatus={query.published}
+        storefrontOrigin={process.env.STOREFRONT_URL}
+      />
+    );
+  }
   const [references, media] = await Promise.all([
     db.content.findMany({
       where: {
