@@ -2,8 +2,9 @@ import "server-only";
 import { cleanStorefrontFields } from "./unused-storefront-fields";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
-import { schemas, type Kind } from "./model";
+import { normalizeProductImages, schemas, type Kind, type ProductData } from "./model";
 export class Conflict extends Error {}
+
 export async function saveContent(
   kind: Kind,
   id: string | null,
@@ -11,11 +12,14 @@ export async function saveContent(
   version: number,
   action: "save" | "publish" | "unpublish",
 ) {
-  const parsed = schemas[kind].parse(
+  const documentData =
     data && typeof data === "object" && !Array.isArray(data)
       ? cleanStorefrontFields(kind, data as Record<string, any>)
-      : data,
-  );
+      : data;
+  const parsed =
+    kind === "products"
+      ? normalizeProductImages(schemas.products.parse(documentData))
+      : schemas[kind].parse(documentData);
   const json = parsed as unknown as Prisma.InputJsonValue;
   return db.$transaction(
     async (tx) => {
@@ -131,7 +135,8 @@ export async function saveContent(
           throw Error("Add alt text to each image or mark it decorative");
         if (
           kind === "products" &&
-          !(parsed as unknown as { images: unknown[] }).images.length
+          !(parsed as ProductData).images.some(({ url }) => url) &&
+          !(parsed as ProductData).variants.some(({ image }) => image.url)
         )
           throw Error("Add a product image before publishing");
       }

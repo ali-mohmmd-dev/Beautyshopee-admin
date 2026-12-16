@@ -82,6 +82,8 @@ const base = { name: short.min(1), slug, seo: seoSchema };
 export const variantSchema = z
   .object({
     sku: z.string().min(1).max(100),
+    name: short.trim().optional(),
+    images: z.array(imageSchema).max(30).optional(),
     options: z
       .array(z.object({ name: short.min(1), value: short.min(1) }))
       .max(10),
@@ -159,20 +161,20 @@ export const schemas = {
         });
       const combinations = p.variants.map(
         (v) =>
-          JSON.stringify(
-            [...v.options]
-              .sort((a, b) => a.name.localeCompare(b.name))
-              .map((o) => [o.name.toLowerCase(), o.value.toLowerCase()]),
-          ) +
-          ":" +
-          v.netQuantity +
-          ":" +
-          v.unit,
+          v.name
+            ? "name:" + v.name.toLowerCase()
+            : JSON.stringify([
+                [...v.options]
+                  .sort((a, b) => a.name.localeCompare(b.name))
+                  .map((o) => [o.name.toLowerCase(), o.value.toLowerCase()]),
+                v.netQuantity,
+                v.unit,
+              ]),
       );
       if (new Set(combinations).size !== combinations.length)
         ctx.addIssue({
           code: "custom",
-          message: "Each variant needs a unique combination of options",
+          message: "Give each variant a distinct name or option combination",
         });
     }),
   pages: z
@@ -349,3 +351,17 @@ export function emptyRecord(kind: Kind): Record<string, unknown> {
   }
 }
 export type ProductData = z.infer<typeof schemas.products>;
+
+export function normalizeProductImages(product: ProductData): ProductData {
+  if (!product.variants.some((variant) => variant.images)) return product;
+  const variants = product.variants.map((variant) => {
+    if (!variant.images) return variant;
+    const images = variant.images.filter(({ url }) => url);
+    return { ...variant, images, image: images[0] ?? emptyImage };
+  });
+  const photos = variants.flatMap((variant) => variant.images ?? [variant.image]);
+  const primary =
+    photos.find(({ url }) => url && url === product.images[0]?.url) ??
+    photos.find(({ url }) => url);
+  return { ...product, variants, images: primary ? [primary] : [] };
+}

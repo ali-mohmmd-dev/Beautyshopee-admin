@@ -39,7 +39,6 @@ const labels: Record<string, string> = {
   shortDescription: "Short description",
   description: "Full description",
   qualityType: "Quality type",
-  netQuantity: "Net quantity",
   compareAt: "Compare-at price (₹)",
   price: "Price (₹)",
   stockAvailable: "Stock available",
@@ -47,8 +46,6 @@ const labels: Record<string, string> = {
   imageText: "Full text printed on image",
   socialImage: "Social sharing image URL",
   noIndexing: "No indexing",
-  sku: "SKU",
-  unit: "Net quantity unit",
   sample: "Sample content",
   path: "Storefront path",
   key: "Section key",
@@ -63,7 +60,6 @@ function label(key: string) {
 const templates: Record<string, unknown> = {
   images: emptyImage,
   footerImages: emptyImage,
-  options: { name: "", value: "" },
   specifications: { name: "", value: "" },
   blocks: {
     key: "",
@@ -114,10 +110,6 @@ const preferredKeys = [
   "featured",
   "sample",
   "attributes",
-  "sku",
-  "options",
-  "netQuantity",
-  "unit",
   "price",
   "compareAt",
   "url",
@@ -152,7 +144,28 @@ function editorDefaults(kind: Kind, value: Data): Data {
         mobileImage: { ...emptyImage, ...value.heroBanner?.mobileImage },
       },
     };
-  if (kind === "products") return { concernIds: [], ...value };
+  if (kind === "products") {
+    const variants: ProductData["variants"] = value.variants ?? [];
+    const legacyImages: ProductData["images"] = value.images ?? [];
+    const legacy = variants.every((variant) => variant.images === undefined);
+    return {
+      concernIds: [],
+      ...value,
+      variants: variants.map((variant, index) => {
+        const photos = variant.images ?? [
+          variant.image,
+          ...(legacy && index === 0 ? legacyImages : []),
+        ];
+        const seen = new Set<string>();
+        const images = photos.filter(({ url }) => {
+          if (!url || seen.has(url)) return false;
+          seen.add(url);
+          return true;
+        });
+        return { ...variant, name: variant.name ?? "", images };
+      }),
+    };
+  }
   if (kind === "settings")
     return {
       ...value,
@@ -239,12 +252,23 @@ export function Editor({
     }
   }
   const variants: ProductData["variants"] = data.variants ?? [];
+  const variantPhotos = variants.flatMap((variant, index) =>
+    (variant.images ?? []).filter(({ url }) => url).map((image, photoIndex) => ({
+      image,
+      key: variant.sku + "-" + photoIndex,
+      label: (variant.name?.trim() || "Variant " + (index + 1)) + " · " +
+        (image.alt || "Image " + (photoIndex + 1)),
+    })),
+  ).filter(({ image }, index, all) => all.findIndex((photo) => photo.image.url === image.url) === index);
+  const primaryUrl = variantPhotos.some(({ image }) => image.url === data.images?.[0]?.url)
+    ? data.images[0].url
+    : "";
   const groups = {
     Content: orderedKeys(data).filter(
       (key) => !["seo", "variants", "images"].includes(key),
     ),
     Variants: ["variants"],
-    Images: ["images"],
+    Images: kind === "products" ? [] : ["images"],
     "Search & social": ["companies", "reviews", "settings"].includes(kind) ? [] : ["seo"],
     History: [],
   };
@@ -309,6 +333,23 @@ export function Editor({
           ))}
       </div>
       <div className="editor panel">
+        {kind === "products" && tab === "Variants" && variantPhotos.length > 0 && (
+          <label>
+            Primary product image
+            <select
+              value={primaryUrl}
+              onChange={(event) => {
+                const selected = variantPhotos.find(({ image }) => image.url === event.target.value);
+                update("images", selected ? [selected.image] : []);
+              }}
+            >
+              <option value="">First variant photo</option>
+              {variantPhotos.map(({ image, key, label }) => (
+                <option key={key} value={image.url}>{label}</option>
+              ))}
+            </select>
+          </label>
+        )}
         {tab === "History" ? (
           <>
             <h2>Previous revisions</h2>
@@ -543,22 +584,6 @@ function Field({
         )}
       </label>
     );
-  if (name === "unit")
-    return (
-      <label>
-        {title}
-        <select
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-        >
-          {["none", "g", "kg", "ml", "l", "pieces"].map((unit) => (
-            <option value={unit} key={unit}>
-              {unit === "none" ? "Not applicable" : unit}
-            </option>
-          ))}
-        </select>
-      </label>
-    );
   if (typeof value === "boolean")
     return (
       <label className="check">
@@ -592,11 +617,7 @@ function Field({
       <fieldset>
         <legend>{title}</legend>
         {name === "variants" && (
-          <p className="muted">
-            Use one variant for a single product. Add options such as shade,
-            color, size, or power for each sellable combination. Leave net
-            quantity empty for appliances.
-          </p>
+          <p className="muted">The first image in each variant is its storefront thumbnail.</p>
         )}
         {name === "attributes" && (
           <p className="muted">
@@ -606,14 +627,13 @@ function Field({
         {value.map((item, index) => (
           <details
             className="array-item"
-            key={index}
+            key={name === "variants" ? item.sku : index}
             open={name === "variants"}
           >
             <summary>
               {typeof item === "object"
-                ? item.heading ||
+                ? item.name || item.heading ||
                   item.title ||
-                  item.sku ||
                   title + " " + (index + 1)
                 : String(item || title + " " + (index + 1))}
             </summary>
@@ -654,6 +674,7 @@ function Field({
                 </button>
                 <button
                   type="button"
+                  disabled={name === "variants" && value.length === 1}
                   onClick={() => onChange(value.filter((_, i) => i !== index))}
                 >
                   Remove
@@ -682,17 +703,19 @@ function Field({
         <button
           type="button"
           onClick={() => {
-            const item =
-              name === "variants"
-                ? {
-                    ...structuredClone(emptyVariant),
-                    stock: hasAvailableStock(value) ? 1 : 0,
-                  }
-                : structuredClone(templates[name] ?? "");
+            const item = name === "variants"
+              ? {
+                  ...structuredClone(emptyVariant),
+                  sku: "BS-" + crypto.randomUUID().toUpperCase(),
+                  name: "",
+                  images: [],
+                  stock: hasAvailableStock(value) ? 1 : 0,
+                }
+              : structuredClone(templates[name] ?? "");
             onChange([...value, item]);
           }}
         >
-          + Add {title.toLowerCase()}
+          {name === "variants" ? "+ Add variant" : "+ Add " + title.toLowerCase()}
         </button>
       </fieldset>
     );
@@ -714,7 +737,11 @@ function Field({
         )}
         <div className="fields">
           {orderedKeys(value)
-            .filter((key) => name !== "Variant" || key !== "stock")
+            .filter(
+              (key) =>
+                name !== "Variant" ||
+                !["sku", "options", "stock", "netQuantity", "unit", "image"].includes(key),
+            )
             .map((key) => (
               <Field
                 key={key}
@@ -763,7 +790,7 @@ function Field({
       <input
         value={String(value ?? "")}
         onChange={(event) => onChange(event.target.value)}
-        spellCheck={!["slug", "sku", "url", "href"].includes(name)}
+        spellCheck={!["slug", "url", "href"].includes(name)}
       />
     </label>
   );

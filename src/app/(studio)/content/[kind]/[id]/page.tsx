@@ -1,6 +1,7 @@
+import { randomBytes } from "node:crypto";
 import { notFound } from "next/navigation";
 import { db } from "@/lib/db";
-import { kinds, emptyRecord, type Kind } from "@/lib/model";
+import { kinds, emptyRecord, emptyVariant, type Kind } from "@/lib/model";
 import { Editor } from "@/components/editor";
 import { HomepageEditor } from "@/components/homepage-editor";
 import { homepageDraftEdits, loadHomepage } from "@/lib/homepage-content";
@@ -60,12 +61,18 @@ export default async function Edit({
     }),
     db.media.findMany({ orderBy: { createdAt: "desc" }, take: 300 }),
   ]);
+  const initialData = emptyRecord(kind as Kind);
+  if (!record && kind === "products") {
+    initialData.variants = [
+      { ...emptyVariant, sku: "BS-" + randomBytes(8).toString("hex").toUpperCase() },
+    ];
+  }
   return (
     <Editor
       kind={kind as Kind}
       recordId={record?.id ?? null}
       initialVersion={record?.version ?? 0}
-      initialData={(record?.draft ?? emptyRecord(kind as Kind)) as Record<string, unknown>}
+      initialData={(record?.draft ?? initialData) as Record<string, unknown>}
       published={Boolean(record?.published)}
       references={JSON.parse(JSON.stringify(references))}
       media={JSON.parse(JSON.stringify(media))}
