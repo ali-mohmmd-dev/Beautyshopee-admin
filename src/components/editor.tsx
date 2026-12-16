@@ -9,6 +9,7 @@ import {
   emptyVariant,
   defaultConcernSection,
   type Kind,
+  type ProductData,
 } from "@/lib/model";
 type Data = Record<string, any>;
 type Reference = { id: string; title: string; kind: string; draft: Data };
@@ -41,7 +42,7 @@ const labels: Record<string, string> = {
   netQuantity: "Net quantity",
   compareAt: "Compare-at price (₹)",
   price: "Price (₹)",
-  stock: "Stock quantity",
+  stockAvailable: "Stock available",
   noIndex: "Exclude from search engines",
   imageText: "Full text printed on image",
   socialImage: "Social sharing image URL",
@@ -62,7 +63,6 @@ function label(key: string) {
 const templates: Record<string, unknown> = {
   images: emptyImage,
   footerImages: emptyImage,
-  variants: emptyVariant,
   options: { name: "", value: "" },
   specifications: { name: "", value: "" },
   blocks: {
@@ -120,7 +120,6 @@ const preferredKeys = [
   "unit",
   "price",
   "compareAt",
-  "stock",
   "url",
   "alt",
   "decorative",
@@ -164,6 +163,10 @@ function editorDefaults(kind: Kind, value: Data): Data {
     };
   return value;
 }
+function hasAvailableStock(variants: ProductData["variants"]) {
+  return variants.some((variant) => variant.stock > 0);
+}
+
 export function Editor({
   kind,
   recordId,
@@ -235,6 +238,7 @@ export function Editor({
       setBusy(false);
     }
   }
+  const variants: ProductData["variants"] = data.variants ?? [];
   const groups = {
     Content: orderedKeys(data).filter(
       (key) => !["seo", "variants", "images"].includes(key),
@@ -345,6 +349,23 @@ export function Editor({
                 media={media}
               />
             ))
+        )}
+        {kind === "products" && tab === "Content" && (
+          <Field
+            name="stockAvailable"
+            value={hasAvailableStock(variants)}
+            onChange={(checked) =>
+              update(
+                "variants",
+                variants.map((variant) => ({
+                  ...variant,
+                  stock: checked ? Math.max(variant.stock, 1) : 0,
+                })),
+              )
+            }
+            references={references}
+            media={media}
+          />
         )}
         {tab === "Content" && live && (
           <button
@@ -556,7 +577,7 @@ function Field({
         <input
           type="number"
           min="0"
-          step={["stock", "rating"].includes(name) ? "1" : "0.01"}
+          step={name === "rating" ? "1" : "0.01"}
           value={value ?? ""}
           onChange={(event) =>
             onChange(
@@ -660,9 +681,16 @@ function Field({
         ))}
         <button
           type="button"
-          onClick={() =>
-            onChange([...value, structuredClone(templates[name] ?? "")])
-          }
+          onClick={() => {
+            const item =
+              name === "variants"
+                ? {
+                    ...structuredClone(emptyVariant),
+                    stock: hasAvailableStock(value) ? 1 : 0,
+                  }
+                : structuredClone(templates[name] ?? "");
+            onChange([...value, item]);
+          }}
         >
           + Add {title.toLowerCase()}
         </button>
@@ -685,16 +713,18 @@ function Field({
           <ImageSelector value={value} media={media} onChange={onChange} />
         )}
         <div className="fields">
-          {orderedKeys(value).map((key) => (
-            <Field
-              key={key}
-              name={key}
-              value={value[key]}
-              onChange={(next) => onChange({ ...value, [key]: next })}
-              references={references}
-              media={media}
-            />
-          ))}
+          {orderedKeys(value)
+            .filter((key) => name !== "Variant" || key !== "stock")
+            .map((key) => (
+              <Field
+                key={key}
+                name={key}
+                value={value[key]}
+                onChange={(next) => onChange({ ...value, [key]: next })}
+                references={references}
+                media={media}
+              />
+            ))}
         </div>
       </fieldset>
     );
