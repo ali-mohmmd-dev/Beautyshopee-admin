@@ -1,4 +1,4 @@
-import { defaultConcernSection, emptyImage } from "@/lib/model";
+import { defaultConcernSection, emptyImage, maxKitProducts } from "@/lib/model";
 
 type Data = Record<string, any>;
 export type HomepageRecord = {
@@ -10,15 +10,24 @@ export type HomepageRecord = {
   draft: unknown;
 };
 type Image = typeof emptyImage;
-export type FieldValue = string | Image;
+export type FieldValue = string | Image | string[];
+export type ProductOption = {
+  id: string;
+  slug: string;
+  title: string;
+  image: string;
+  categories: { id: string; title: string }[];
+};
 export type HomepageField = {
   id: string;
   recordId: string;
   key: string;
   label: string;
-  type: "text" | "image";
+  type: "text" | "image" | "products";
   value: FieldValue;
   block?: true;
+  options?: ProductOption[];
+  limit?: number;
 };
 export type HomepageGroup = { title: string; fields: HomepageField[] };
 type Path = (string | number)[];
@@ -94,7 +103,8 @@ export function applyHomepageField(data: Data, field: HomepageField, value: Fiel
   const leaf = parts.pop()!;
   let parent: Data = data;
   for (const part of parts) parent = parent[part] ??= {};
-  parent[leaf] = value;
+  parent[leaf] =
+    field.key === "spotlightProductId" && Array.isArray(value) ? (value[0] ?? null) : value;
 }
 
 const textSections: Record<string, Definition[]> = {
@@ -119,13 +129,6 @@ const textSections: Record<string, Definition[]> = {
     ["site-header.text-25", "Subtotal label", "Subtotal"],
     ["site-header.text-26", "Place order button", "Place order · pay at store"],
     ["site-header.text-27", "Payment note", "Reserve online, pay on pickup or delivery in Tirur."],
-    ["category-slider.text-skincare", "Skincare navigation label", "Skincare"],
-    ["category-slider.text-sets", "Sets and kits navigation label", "Sets & Kits"],
-    ["category-slider.text-bestsellers", "Bestsellers navigation label", "Bestsellers"],
-    ["category-slider.text-lip-care", "Lip care navigation label", "Lip Care & Oils"],
-    ["category-slider.text-eye-makeup", "Eye makeup navigation label", "Mascara & Eyes"],
-    ["category-slider.text-sets-badge", "Sets and kits badge", "Offer"],
-    ["category-slider.text-bestsellers-badge", "Bestsellers badge", "Popular"],
   ],
   "Shop by category": [["category-grid.text-0", "Section heading", "Shop by category"]],
   "Featured products": [
@@ -136,11 +139,7 @@ const textSections: Record<string, Definition[]> = {
     ["product-card.text-new", "New badge label", "New"],
     ["product-card.text-sample", "Sample product label", "Sample product"],
   ],
-  "Editorial spotlight": [
-    ["editorial-spotlight.text-4", "Spotlight product name", "Silk Lip Oil"],
-    ["editorial-spotlight.text-5", "Discover button", "Discover"],
-    ["editorial-spotlight.text-6", "Quick add button", "Quick add"],
-  ],
+  "Popular brands": [["popular-brands.text-0", "Section heading", "Popular brands"]],
   "Essentials kit": [
     [
       "bundle-showcase.text-0",
@@ -194,30 +193,19 @@ const textSections: Record<string, Definition[]> = {
     ["site-footer.text-10", "Reviews label", "reviews"],
     ["footer-content.text-0", "Popular searches heading", "Popular searches"],
   ],
-  "Beauty letter": [
-    ["site-footer.text-0", "Newsletter heading", "Beauty letter"],
-    [
-      "site-footer.text-1",
-      "Newsletter introduction",
-      "New arrivals, offers and restocks — straight to your inbox.",
-    ],
-    ["newsletter-form.placeholder-1", "Email placeholder", "Email address"],
-    ["newsletter-form.text-3", "Join button", "Join"],
-    ["newsletter-form.text-0", "Confirmation message", "You're on the list. Welcome."],
-  ],
 };
 
-export function homepageGroups(home: HomepageRecord, records: HomepageRecord[]): HomepageGroup[] {
+export function homepageGroups(
+  home: HomepageRecord,
+  records: HomepageRecord[],
+  productOptions: ProductOption[],
+): HomepageGroup[] {
   const page = (home.draft ?? home.published ?? {}) as Data;
   const live = records.map((record) => ({ ...record, data: record.published as Data }));
   const site = live.find((record) => record.kind === "settings" && record.slug === "site");
   const bundle = live.find(
-    (record) =>
-      record.kind === "products" &&
-      record.slug === "essentials-kit" &&
-      record.data.bundleItems?.length,
+    (record) => record.kind === "products" && record.slug === "essentials-kit",
   );
-  const products = live.filter((record) => record.kind === "products");
   const groups: HomepageGroup[] = [];
   const addGroup = (title: string) => {
     const fields: HomepageField[] = [];
@@ -291,15 +279,6 @@ export function homepageGroups(home: HomepageRecord, records: HomepageRecord[]):
       textAt(fields, site, [key, index, "label"], label + " · " + item.label),
     );
   };
-  const itemFields = (
-    fields: HomepageField[],
-    record: HomepageRecord & { data: Data },
-    image: Path,
-  ) => {
-    textAt(fields, record, ["name"], record.data.name + " · Name");
-    imageAt(fields, record, image, record.data.name + " · Image");
-  };
-
   const header = addGroup("Header");
   textAt(header, site, ["announcement"], "Announcement");
   imageAt(header, site, ["logo"], "Store logo");
@@ -322,81 +301,52 @@ export function homepageGroups(home: HomepageRecord, records: HomepageRecord[]):
   imageAt(hero, home, ["heroBanner", "mobileImage"], "Mobile banner");
   const category = addGroup("Shop by category");
   textBlocks(category, "Shop by category");
-  live
-    .filter((record) => record.kind === "categories" && record.data.image?.url)
-    .forEach((record) => itemFields(category, record, ["image"]));
   const concernConfig = site?.data.concernSection;
   if (concernConfig?.enabled !== false) {
     const concerns = addGroup("Shop by concern");
     textAt(concerns, site, ["concernSection", "heading"], "Section heading", "Shop by concern");
-    if (concernConfig?.text)
-      textAt(concerns, site, ["concernSection", "text"], "Section introduction");
-    const visible = live.filter(
-      (record) =>
-        record.kind === "concerns" &&
-        record.data.enabled !== false &&
-        products.some((product) => product.data.concernIds?.includes(record.id)),
-    );
-    const selected: string[] = concernConfig?.concernIds ?? [];
-    (selected.length
-      ? selected.flatMap((id) => visible.filter((record) => record.id === id))
-      : visible
-    ).forEach((record) => itemFields(concerns, record, ["image"]));
   }
 
   const featured = addGroup("Featured products");
   textBlocks(featured, "Featured products");
-  const featuredProducts = products.filter((record) => record.data.featured);
-  featuredProducts.forEach((record) => itemFields(featured, record, ["images", 0]));
   const spotlight = addGroup("Editorial spotlight");
-  for (const [key, label, oldKey] of [
-    ["editorial-spotlight.src-0", "Spotlight background image", "editorial-spotlight.alt-1"],
-    ["editorial-spotlight.image-2", "Spotlight product image", "editorial-spotlight.alt-3"],
-  ]) {
-    const image = page.blocks?.find((block: Data) => block.key === key)?.image;
-    const alt = page.blocks?.find((block: Data) => block.key === oldKey)?.text;
-    create(
-      spotlight,
-      home.id,
-      key,
-      label,
-      "image",
-      { ...emptyImage, alt: alt ?? "", ...image },
-      true,
-    );
-  }
-  textBlocks(spotlight, "Editorial spotlight");
+  const spotlightProductId =
+    page.spotlightProductId === undefined
+      ? productOptions.find((product) => product.slug === "silk-lip-oil")?.id
+      : page.spotlightProductId;
+  spotlight.push({
+    id: home.id + ":spotlightProductId",
+    recordId: home.id,
+    key: "spotlightProductId",
+    label: "Spotlight product",
+    type: "products",
+    value: spotlightProductId ? [spotlightProductId] : [],
+    options: productOptions,
+    limit: 1,
+  });
+  const spotlightAlt = page.blocks?.find(
+    (block: Data) => block.key === "editorial-spotlight.alt-1",
+  )?.text;
+  imageBlock(spotlight, "editorial-spotlight.src-0", "Spotlight background image", {
+    url: "https://images.unsplash.com/photo-1654969038161-ebd30ff4f73d?auto=format&fit=crop&w=1920&q=80",
+    alt: spotlightAlt ?? "Model applying cream blush",
+  });
 
-  const brands = addGroup("Popular brands");
-  const brandRecords = live.filter((record) => record.kind === "brands");
-  const featuredBrands = brandRecords.filter(
-    (record) => record.data.featured && !record.data.sample && record.data.logo?.url,
-  );
-  featuredBrands.forEach((record) => itemFields(brands, record, ["logo"]));
-  if (!featuredBrands.length) {
-    for (const [slug, name] of [
-      ["maybelline-new-york", "Maybelline New York"],
-      ["nivea", "NIVEA"],
-      ["garnier", "Garnier"],
-    ]) {
-      const key = "popular-brands.text-" + slug;
-      const value = page.blocks?.find((block: Data) => block.key === key)?.text ?? name;
-      create(brands, home.id, key, name + " · Name", "text", value, true);
-      imageBlock(brands, "popular-brands.image-" + slug, name + " · Logo", {
-        url: "/brands/" + slug + ".svg",
-        alt: name,
-      });
-    }
-  }
+  textBlocks(addGroup("Popular brands"), "Popular brands");
   if (bundle) {
     const kit = addGroup("Essentials kit");
-    textBlocks(kit, "Essentials kit");
-    if (!bundle.data.featured) itemFields(kit, bundle, ["images", 0]);
-    (bundle.data.bundleItems as Data[]).forEach((item, index) => {
-      textAt(kit, bundle, ["bundleItems", index, "name"], item.name + " · Name");
-      textAt(kit, bundle, ["bundleItems", index, "shade"], item.name + " · Shade");
-      imageAt(kit, bundle, ["bundleItems", index, "image"], item.name + " · Image");
+    imageBlock(kit, "bundle-showcase.image-5", "Kit image", bundle.data.images?.[0] ?? {});
+    kit.push({
+      id: home.id + ":bundleProductIds",
+      recordId: home.id,
+      key: "bundleProductIds",
+      label: "Kit products",
+      type: "products",
+      value: page.bundleProductIds ?? [],
+      options: productOptions.filter((product) => product.id !== bundle.id),
+      limit: maxKitProducts,
     });
+    textBlocks(kit, "Essentials kit");
   }
   const pillars = addGroup("Store benefits");
   const benefits =
@@ -437,7 +387,6 @@ export function homepageGroups(home: HomepageRecord, records: HomepageRecord[]):
   ]) {
     textAt(visit, site, [key], label);
   }
-  textBlocks(addGroup("Beauty letter"), "Beauty letter");
   const footer = addGroup("Footer");
   textBlocks(footer, "Footer");
   labelsAt(footer, "footerLinks", "Footer link label");

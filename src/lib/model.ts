@@ -65,6 +65,11 @@ const concernIdsSchema = z
     (ids) => new Set(ids).size === ids.length,
     "Choose each concern only once",
   );
+export const maxKitProducts = 40;
+export const bundleProductIdsSchema = z
+  .array(short.min(1))
+  .max(maxKitProducts)
+  .refine((ids) => new Set(ids).size === ids.length, "Choose each kit product only once");
 const concernSectionSchema = z
   .object({
     enabled: z.boolean(),
@@ -177,6 +182,8 @@ export const schemas = {
       heroBanner: z
         .object({ desktopImage: imageSchema, mobileImage: imageSchema })
         .optional(),
+      bundleProductIds: bundleProductIdsSchema.optional(),
+      spotlightProductId: short.min(1).nullable().optional(),
       blocks: z.array(blockSchema).max(150),
     })
     .refine((page) => page.path === "/" || page.blocks.length <= 60, {
@@ -221,8 +228,6 @@ export const schemas = {
     phone: short,
     hours: text,
     directions: z.string().max(2048),
-    newsletterHeading: short,
-    newsletterText: text,
     copyright: short,
     headerLinks: z.array(linkSchema).max(30),
     footerLinks: z.array(linkSchema).max(60),
@@ -333,8 +338,6 @@ export function emptyRecord(kind: Kind): Record<string, unknown> {
         phone: "",
         hours: "",
         directions: "",
-        newsletterHeading: "",
-        newsletterText: "",
         copyright: "",
         headerLinks: [],
         footerLinks: [],

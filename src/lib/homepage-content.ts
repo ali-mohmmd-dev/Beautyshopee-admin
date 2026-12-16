@@ -3,8 +3,14 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { Conflict } from "@/lib/content";
 import { db } from "@/lib/db";
-import { applyHomepageField, homepageGroups, type FieldValue } from "@/lib/homepage-fields";
-import { imageSchema, schemas, type Kind } from "@/lib/model";
+import {
+  applyHomepageField,
+  homepageGroups,
+  type FieldValue,
+  type HomepageGroup,
+  type ProductOption,
+} from "@/lib/homepage-fields";
+import { bundleProductIdsSchema, imageSchema, schemas, type Kind } from "@/lib/model";
 
 export const homepageRequest = z.object({
   action: z.enum(["save", "publish"]),
@@ -14,7 +20,7 @@ export const homepageRequest = z.object({
       z.object({
         id: z.string().max(250),
         version: z.number().int().positive(),
-        value: z.union([z.string().max(30000), imageSchema]),
+        value: z.union([z.string().max(30000), imageSchema, bundleProductIdsSchema]),
       }),
     )
     .max(500),
@@ -24,23 +30,60 @@ const select = { id: true, kind: true, slug: true, draft: true, published: true,
 type ContentDb = Pick<typeof db, "content">;
 
 export async function loadHomepage(dbClient: ContentDb = db) {
-  const records = await dbClient.content.findMany({
-    where: {
-      archivedAt: null,
-      OR: [
-        { kind: "pages", slug: "home" },
-        {
-          kind: { in: ["products", "categories", "concerns", "brands", "settings", "reviews"] },
-          published: { not: Prisma.DbNull },
-        },
-      ],
-    },
-    select,
-    orderBy: { createdAt: "asc" },
-  });
+  const [records, catalog] = await Promise.all([
+    dbClient.content.findMany({
+      where: {
+        archivedAt: null,
+        OR: [
+          { kind: "pages", slug: "home" },
+          { kind: "products", slug: "essentials-kit", published: { not: Prisma.DbNull } },
+          { kind: { in: ["settings", "reviews"] }, published: { not: Prisma.DbNull } },
+        ],
+      },
+      select,
+      orderBy: { createdAt: "asc" },
+    }),
+    dbClient.content.findMany({
+      where: {
+        archivedAt: null,
+        published: { not: Prisma.DbNull },
+        kind: { in: ["products", "categories"] },
+      },
+      select: { id: true, kind: true, slug: true, title: true, published: true },
+    }),
+  ]);
   const home = records.find((record) => record.kind === "pages" && record.slug === "home");
   if (!home) throw Error("Homepage record is missing.");
-  return { home, records: records.filter((record) => record.id !== home.id) };
+  const categories = new Map<string, { id: string; title: string }>();
+  for (const record of catalog) {
+    if (record.kind === "categories") {
+      const data = record.published as { name?: string };
+      categories.set(record.id, { id: record.id, title: data.name || record.title });
+    }
+  }
+  const products = catalog
+    .flatMap((record): ProductOption[] => {
+      if (record.kind !== "products") return [];
+      const data = record.published as {
+        name?: string;
+        images?: { url?: string }[];
+        categoryIds?: string[];
+      };
+      return [
+        {
+          id: record.id,
+          slug: record.slug,
+          title: data.name || record.title,
+          image: data.images?.[0]?.url ?? "",
+          categories: (data.categoryIds ?? []).flatMap((id) => {
+            const category = categories.get(id);
+            return category ? [category] : [];
+          }),
+        },
+      ];
+    })
+    .sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+  return { home, records: records.filter((record) => record.id !== home.id), products };
 }
 
 type Data = Record<string, any>;
@@ -57,12 +100,12 @@ export async function saveHomepageTransaction(
   tx: Prisma.TransactionClient,
   input: z.infer<typeof homepageRequest>,
 ) {
-  const { home, records } = await loadHomepage(tx);
+  const { home, records, products } = await loadHomepage(tx);
   if (home.version !== input.version)
     throw new Conflict("The homepage changed. Reload before saving.");
   const sources = new Map([home, ...records].map((record) => [record.id, record]));
   const fields = new Map(
-    homepageGroups(home, records)
+    homepageGroups(home, records, products)
       .flatMap((group) => group.fields)
       .map((field) => [field.id, field]),
   );
@@ -71,7 +114,11 @@ export async function saveHomepageTransaction(
   const imageUrls = input.edits.flatMap((edit) => {
     const image = edit.value;
     const previous = fields.get(edit.id)?.value;
-    return typeof image !== "string" && typeof previous !== "string" && image.url !== previous?.url
+    return typeof image !== "string" &&
+      !Array.isArray(image) &&
+      typeof previous !== "string" &&
+      !Array.isArray(previous) &&
+      image.url !== previous?.url
       ? [image.url]
       : [];
   });
@@ -88,11 +135,23 @@ export async function saveHomepageTransaction(
     if (source.id !== home.id && source.version !== edit.version) {
       throw new Conflict("A linked record changed. Reload before saving.");
     }
-    if ((field.type === "text") !== (typeof edit.value === "string"))
-      throw Error("Invalid value for " + field.label);
     const previous = field.value;
     let value: FieldValue = edit.value;
-    if (typeof value !== "string" && typeof previous !== "string") {
+    const type = typeof value === "string" ? "text" : Array.isArray(value) ? "products" : "image";
+    if (field.type !== type) throw Error("Invalid value for " + field.label);
+    if (Array.isArray(value)) {
+      if (value.length > (field.limit ?? 0)) {
+        throw Error("Choose no more than " + field.limit + " for " + field.label + ".");
+      }
+      const available = new Set(field.options?.map((product) => product.id));
+      if (value.some((id) => !available.has(id))) {
+        throw Error("Choose a product from the published options for " + field.label + ".");
+      }
+    } else if (
+      typeof value !== "string" &&
+      typeof previous !== "string" &&
+      !Array.isArray(previous)
+    ) {
       if (value.url !== previous.url && !mediaUrls.has(value.url))
         throw Error("Choose an uploaded image for " + field.label);
       if (value.url && !value.decorative && !value.alt.trim())
@@ -112,16 +171,9 @@ export async function saveHomepageTransaction(
   }
 
   for (const [id, documents] of edited) {
-    const kind = sources.get(id)!.kind as Kind;
-    const schema = schemas[kind];
-    for (const document of [documents.draft, documents.published]) {
-      if (kind === "settings") {
-        // Validate older and newer settings schemas without writing missing newsletter fields.
-        schema.parse({ newsletterHeading: "", newsletterText: "", ...document });
-      } else {
-        schema.parse(document);
-      }
-    }
+    const schema = schemas[sources.get(id)!.kind as Kind];
+    schema.parse(documents.draft);
+    schema.parse(documents.published);
   }
   const homeDraft = structuredClone(home.draft as Data);
   const staged = input.action === "save";
@@ -199,8 +251,10 @@ async function writeRevisions(
   });
 }
 
-export function homepageDraftEdits(draft: unknown): Edit[] {
+export function homepageDraftEdits(draft: unknown, groups: HomepageGroup[]): Edit[] {
   const staged = (draft as Data)?.homepageEditor?.edits;
   const validated = homepageRequest.shape.edits.safeParse(staged);
-  return validated.success ? validated.data : [];
+  if (!validated.success) return [];
+  const fieldIds = new Set(groups.flatMap((group) => group.fields.map((field) => field.id)));
+  return validated.data.filter((edit) => fieldIds.has(edit.id));
 }

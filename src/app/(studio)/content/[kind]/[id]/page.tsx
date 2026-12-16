@@ -23,21 +23,24 @@ export default async function Edit({
         });
   if (id !== "new" && (!record || record.kind !== kind)) notFound();
   if (record?.kind === "pages" && record.slug === "home") {
-    const [{ home, records }, media, query] = await Promise.all([
+    const [{ home, records, products }, media, query] = await Promise.all([
       loadHomepage(),
       db.media.findMany({ orderBy: { createdAt: "desc" }, take: 300 }),
       searchParams,
     ]);
+    const groups = homepageGroups(home, records, products);
     return (
       <HomepageEditor
         id={home.id}
         initialVersion={home.version}
-        groups={homepageGroups(home, records)}
+        groups={groups}
         versions={Object.fromEntries([home, ...records].map(({ id, version }) => [id, version]))}
-        initialEdits={homepageDraftEdits(home.draft)}
+        initialEdits={homepageDraftEdits(home.draft, groups)}
         media={media}
         revisions={record.revisions.map(({ version, action, createdAt }) => ({
-          version, action, createdAt: createdAt.toISOString(),
+          version,
+          action,
+          createdAt: createdAt.toISOString(),
         }))}
         publishStatus={query.published}
         storefrontOrigin={process.env.STOREFRONT_URL}
@@ -62,9 +65,7 @@ export default async function Edit({
       kind={kind as Kind}
       recordId={record?.id ?? null}
       initialVersion={record?.version ?? 0}
-      initialData={
-        (record?.draft ?? emptyRecord(kind as Kind)) as Record<string, unknown>
-      }
+      initialData={(record?.draft ?? emptyRecord(kind as Kind)) as Record<string, unknown>}
       published={Boolean(record?.published)}
       references={JSON.parse(JSON.stringify(references))}
       media={JSON.parse(JSON.stringify(media))}

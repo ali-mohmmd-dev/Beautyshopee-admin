@@ -1,4 +1,5 @@
 "use client";
+import { cleanStorefrontFields } from "@/lib/unused-storefront-fields";
 import { useState } from "react";
 import { ImageSelector } from "./image-selector";
 import Link from "next/link";
@@ -143,6 +144,7 @@ function orderedKeys(value: Data) {
   });
 }
 function editorDefaults(kind: Kind, value: Data): Data {
+  value = cleanStorefrontFields(kind, value);
   if (kind === "pages" && value.path === "/")
     return {
       ...value,
@@ -706,7 +708,6 @@ function Field({
       "caption",
       "address",
       "announcement",
-      "newsletterText",
       "value",
     ].includes(name)
   )

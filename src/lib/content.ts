@@ -1,4 +1,5 @@
 import "server-only";
+import { cleanStorefrontFields } from "./unused-storefront-fields";
 import { Prisma } from "@prisma/client";
 import { db } from "./db";
 import { schemas, type Kind } from "./model";
@@ -10,7 +11,11 @@ export async function saveContent(
   version: number,
   action: "save" | "publish" | "unpublish",
 ) {
-  const parsed = schemas[kind].parse(data);
+  const parsed = schemas[kind].parse(
+    data && typeof data === "object" && !Array.isArray(data)
+      ? cleanStorefrontFields(kind, data as Record<string, any>)
+      : data,
+  );
   const json = parsed as unknown as Prisma.InputJsonValue;
   return db.$transaction(
     async (tx) => {
