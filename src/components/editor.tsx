@@ -614,7 +614,7 @@ function Field({
     );
   if (Array.isArray(value)) {
     return (
-      <fieldset>
+      <fieldset className={name === "images" ? "wide" : undefined}>
         <legend>{title}</legend>
         {name === "variants" && (
           <p className="muted">The first image in each variant is its storefront thumbnail.</p>
